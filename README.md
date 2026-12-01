@@ -109,7 +109,7 @@ HF_ENDPOINT=https://huggingface.co tools/prepare-onnx-assets.sh
 ### 克隆后第一次构建
 
 ```bash
-git clone <repo> && cd pdf-structure
+git clone https://github.com/zhengxin1993/pdf-structure.git && cd pdf-structure
 tools/prepare-onnx-assets.sh       # 下载 326 MB 模型并压包；只跑一次，之后复用
 mvn clean package -Plib -DskipTests
 ```
