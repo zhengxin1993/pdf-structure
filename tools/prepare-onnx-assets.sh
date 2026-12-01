@@ -83,14 +83,25 @@ is_lfs_pointer() {
 }
 
 # 下载到 .part 再改名：中途断开不会留下一个「大小对但内容是半截」的文件骗过校验。
+# 两个 115 MB 的 model.onnx.data 是这条链上最脆的一环：镜像偶尔会在传到一半时断开
+# （curl 报 18 transfer closed），而 curl 的 --retry 默认不重试这种「已经收到一部分」的错，
+# 所以要 --retry-all-errors，并且整体再兜一层重试。
 fetch() { # url dest
-  local url="$1" dest="$2" part="$2.part" q="-sS"
+  local url="$1" dest="$2" part="$2.part" q="-sS" attempt=1
   [ -t 2 ] && q="--progress-bar"
   mkdir -p "$(dirname "$dest")"
   rm -f "$part"
-  # shellcheck disable=SC2086
-  curl -fL $q --retry 3 --retry-delay 2 --connect-timeout 20 -o "$part" "$url" || { rm -f "$part"; return 1; }
-  mv "$part" "$dest"
+  while [ "${attempt}" -le 2 ]; do
+    # shellcheck disable=SC2086
+    if curl -fL $q ${CURL_RETRY} --connect-timeout 20 -o "$part" "$url"; then
+      mv "$part" "$dest"
+      return 0
+    fi
+    rm -f "$part"
+    attempt=$((attempt + 1))
+    [ "${attempt}" -le 2 ] && say "  连接中断，重试一次…"
+  done
+  return 1
 }
 
 # PaddleOCR 官方字典与模型同批导出的那份差两个字节：第 16154 行官方是 '，导出件是 ''；
@@ -120,7 +131,7 @@ fetch_dict() { # dest
   for u in "${DICT_MIRRORS[@]}"; do
     say "  下载 dict.txt（PaddleOCR 官方 ppocrv5_dict.txt）"
     # shellcheck disable=SC2086
-    if curl -fL $q --retry 2 --connect-timeout 20 -o "$tmp" "$u"; then
+    if curl -fL $q ${CURL_RETRY} --connect-timeout 20 -o "$tmp" "$u"; then
       normalize_dict "$tmp" "$dest"
       rm -f "$tmp"
       return 0
@@ -156,6 +167,13 @@ verify() { # path sha size
 
 if [ "${CHECK_ONLY}" -eq 0 ] && [ "${DOWNLOAD}" -eq 1 ]; then need_cmd curl; fi
 
+# curl 的 --retry 默认不重试「传了一半断开」(exit 18)，--retry-all-errors 才管；
+# 老版本 curl 没这个选项，先探一下，没有就退化成普通重试。
+CURL_RETRY="--retry 3 --retry-delay 2"
+if curl --retry-all-errors --version >/dev/null 2>&1; then
+  CURL_RETRY="--retry 5 --retry-delay 2 --retry-all-errors"
+fi
+
 # ---------- 1. 逐个核对，缺的补上 ----------
 ok=0
 downloaded=0
@@ -167,7 +185,12 @@ say "模型目录：${SRC}"
 say "下载源　：${HF_ENDPOINT}"
 say ""
 
-while IFS='|' read -r rel sha size url; do
+# 清单挂在 fd 3 上，不用 `done < <(manifest)`：那样循环体的 stdin 就是清单本身，
+# 里面任何会读 stdin 的命令（awk、以及某些平台上的工具包装）都会把尚未处理的行吃掉。
+# 这个坑实际踩到过——空目录首次下载时只处理了第一行就结束，压出 104 KB 的空包。
+# 读 fd 3 则与循环体的 stdin 无关，随便谁读 stdin 都不影响。
+exec 3< <(manifest)
+while IFS='|' read -r rel sha size url <&3; do
   [ -n "${rel}" ] || continue
   total_bytes=$((total_bytes + size))
   dest="${SRC}/${rel}"
@@ -200,7 +223,15 @@ while IFS='|' read -r rel sha size url; do
       continue
     }
   else
-    say "  下载 $(awk "BEGIN{printf \"%.1f\", ${size}/1048576}") MiB"
+    # 纯 shell 算体积，不调 awk：awk 的 BEGIN 块在多数实现里不读 stdin，
+    # 但「不读 stdin」这件事不该是正确性的前提（见上面 fd 3 的注释）。
+    if [ "${size}" -ge 1048576 ]; then
+      say "  下载 $((size / 1048576)).$((size % 1048576 * 10 / 1048576)) MiB"
+    elif [ "${size}" -ge 1024 ]; then
+      say "  下载 $((size / 1024)) KiB"
+    else
+      say "  下载 ${size} B"
+    fi
     fetch "${url}" "${dest}" || {
       bad=$((bad + 1)); problems="${problems}${rel}"$'\n'
       say "  下载失败，换个端点再试：HF_ENDPOINT=https://huggingface.co $0"
@@ -217,7 +248,8 @@ while IFS='|' read -r rel sha size url; do
     bad=$((bad + 1)); problems="${problems}${rel}"$'\n'
     say "  校验失败：sha256 或大小与预期不符（镜像不同步？上游换模型了？文件已删除）"
   fi
-done < <(manifest)
+done
+exec 3<&-
 
 say ""
 say "模型文件：$((bad + ok)) 个，共 $((total_bytes / 1024 / 1024)) MiB —— 通过 ${ok}，新下载 ${downloaded}"
