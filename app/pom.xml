@@ -1,0 +1,270 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.bm</groupId>
+        <artifactId>pdf-structure</artifactId>
+        <version>0.0.1-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>app</artifactId>
+    <name>app</name>
+    <description>PDF 结构化输出 Web 服务</description>
+
+    <properties>
+        <!--
+          外置依赖清单（groupId，逗号分隔）。**同一份清单用在两处**，避免「改了排除、忘了复制」：
+            ① spring-boot:repackage 的 excludeGroupIds —— 不打进可执行 jar；
+            ② profile lib 的 copy-dependencies includeGroupIds —— 复制到 lib/。
+          想再外置别的重依赖（比如以后换别的推理引擎），只改这一行。
+        -->
+        <structure.external.lib.groupIds>com.microsoft.onnxruntime</structure.external.lib.groupIds>
+        <!-- 推理引擎构件：默认 CPU 版；激活 gpu profile 换成 onnxruntime_gpu（见文件末尾） -->
+        <onnxruntime.artifactId>onnxruntime</onnxruntime.artifactId>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.jetbrains.kotlin</groupId>
+            <artifactId>kotlin-reflect</artifactId>
+        </dependency>
+        <!-- Spring Boot 4 / Jackson 3 -->
+        <dependency>
+            <groupId>tools.jackson.module</groupId>
+            <artifactId>jackson-module-kotlin</artifactId>
+        </dependency>
+
+        <!-- PDF 解析：文字 token（带坐标）+ 矢量矩形（框线表格） -->
+        <dependency>
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>3.0.8</version>
+        </dependency>
+
+        <!--
+          ONNX Runtime：表格结构（TATR）与 OCR（PP-OCR）都在它上面跑。
+
+          scope 保持默认（compile），外置靠 repackage 的 excludeGroupIds 完成 —— 这样
+          spring-boot:run、单元测试都还能看到它，只有打进可执行 jar 时才被剔出去。
+          （用 scope=provided 也行，但 Boot 4 的 repackage 并不过滤 provided，
+           还得再加一遍 excludes，不如单一清单干净。）
+        -->
+        <dependency>
+            <groupId>com.microsoft.onnxruntime</groupId>
+            <artifactId>${onnxruntime.artifactId}</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.jetbrains.kotlin</groupId>
+            <artifactId>kotlin-test-junit5</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <finalName>pdf-structure</finalName>
+        <plugins>
+            <!--
+              在清单里写 Loader-Path: ./lib/，配合下面的 layout=ZIP（PropertiesLauncher），
+              使 `java -jar pdf-structure.jar` 自动把同目录下 lib/ 里的 jar 加进 classpath，
+              不需要启动脚本、不需要 -Dloader.path。
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <configuration>
+                    <archive>
+                        <manifestEntries>
+                            <Loader-Path>./lib/</Loader-Path>
+                        </manifestEntries>
+                    </archive>
+                </configuration>
+            </plugin>
+
+            <!--
+              模型资源在工程内 assets/onnx/（不进仓库，由 tools/prepare-onnx-assets.sh 下载；
+              见 .gitignore）。打包时压成 onnx-models.zip
+              放进 jar 的 BOOT-INF/classes/models/，首次启动由 ModelStore 解压到
+              ~/.pdf-structure/models。
+              为什么压成 zip 而不是直接把 assets/onnx 目录塞进 jar：jar 里的条目是解压后
+              逐条存储的，326 MB 模型会让 jar 涨到 326 MB 且每次启动都要按 entry 读；
+              一个 deflate 过的 zip（约 295 MB）解压一次到本地缓存，之后直接 mmap。
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-resources-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>copy-onnx-models</id>
+                        <phase>prepare-package</phase>
+                        <goals><goal>copy-resources</goal></goals>
+                        <configuration>
+                            <outputDirectory>${project.build.outputDirectory}</outputDirectory>
+                            <resources>
+                                <resource>
+                                    <directory>${offline.assets.dir}</directory>
+                                    <targetPath>models</targetPath>
+                                    <includes><include>onnx-models.zip</include></includes>
+                                </resource>
+                            </resources>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <mainClass>com.bm.structure.Application</mainClass>
+                    <!--
+                      layout=ZIP 让可执行 jar 用 PropertiesLauncher（而不是 JarLauncher）。
+                      只有 PropertiesLauncher 认清单里的 Loader-Path / -Dloader.path，
+                      jar 外的推理引擎才挂得上。
+                    -->
+                    <layout>ZIP</layout>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>repackage</id>
+                        <goals>
+                            <goal>repackage</goal>
+                        </goals>
+                        <!--
+                          外置依赖只在这一个执行上排除。配到插件级会连 spring-boot:run 的
+                          运行期 classpath 一起排除，开发时一启动就 NoClassDefFoundError。
+                        -->
+                        <configuration>
+                            <excludeGroupIds>${structure.external.lib.groupIds}</excludeGroupIds>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- 必须声明在 spring-boot-maven-plugin 之后：要在 repackage 产出可执行 jar 后再拷 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <version>3.1.0</version>
+                <executions>
+                    <execution>
+                        <id>check-onnx-models</id>
+                        <!-- generate-resources：必须早于 prepare-package 的 copy-onnx-models，
+                             否则先拷贝后压缩，jar 里就是空的 -->
+                        <phase>generate-resources</phase>
+                        <goals><goal>run</goal></goals>
+                        <configuration>
+                            <target>
+                                <!--
+                                  onnx-models.zip 是中间产物（不进版本库），clone 下来没有。
+                                  缺了就地从 assets/onnx/ 压一份；压之前先确认模型文件在
+                                  ——模型本身也不进仓库，新 clone 的工作区这里就是空的，
+                                  压出来的包会「能启动但跑不动」，所以早失败、并直说要跑哪个脚本。
+                                -->
+                                <available file="${offline.assets.dir}/onnx/tatr/detection/model.onnx.data"
+                                           property="models.tatr.det"/>
+                                <available file="${offline.assets.dir}/onnx/tatr/structure/model.onnx.data"
+                                           property="models.tatr.str"/>
+                                <available file="${offline.assets.dir}/onnx/ocr/det/model.onnx"
+                                           property="models.ocr.det"/>
+                                <available file="${offline.assets.dir}/onnx/ocr/rec/dict.txt"
+                                           property="models.ocr.rec"/>
+                                <fail unless="models.tatr.det" message="缺少 ${offline.assets.dir}/onnx/tatr/detection/model.onnx.data —— 模型还没下载？先跑 tools/prepare-onnx-assets.sh"/>
+                                <fail unless="models.tatr.str" message="缺少 ${offline.assets.dir}/onnx/tatr/structure/model.onnx.data —— 模型还没下载？先跑 tools/prepare-onnx-assets.sh"/>
+                                <fail unless="models.ocr.det" message="缺少 ${offline.assets.dir}/onnx/ocr/det/model.onnx —— 模型还没下载？先跑 tools/prepare-onnx-assets.sh"/>
+                                <fail unless="models.ocr.rec" message="缺少 ${offline.assets.dir}/onnx/ocr/rec/dict.txt —— 模型还没下载？先跑 tools/prepare-onnx-assets.sh"/>
+
+                                <!--
+                                  直接调 <zip>，不用 <if> 也不用第二个 <target> 去包住它：
+                                    · antrun 3.1.0 里没注册 ant 的 <if>，写 <if> 会 "failed to create task or type if"；
+                                    · 多个 <target> 只会执行最后一个（未命名时同名互相覆盖），拿 unless 做条件等于没条件。
+                                  Ant 的 zip 本身是增量的：包存在时只补新增/变更的条目，其余打印
+                                  "omitted as up to date"，没改动时耗时不到 1 秒、也不会刷新 mtime。
+                                -->
+                                <zip destfile="${offline.assets.dir}/onnx-models.zip"
+                                     basedir="${offline.assets.dir}/onnx"
+                                     duplicate="preserve"/>
+                            </target>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>assemble-dist</id>
+                        <phase>package</phase>
+                        <goals><goal>run</goal></goals>
+                        <configuration>
+                            <target>
+                                <!-- 交付目录：可执行 jar + lib/（lib 由 profile lib 复制）。
+                                     jar 的 Loader-Path 是 ./lib/，相对 jar 所在目录，所以拷到
+                                     哪个目录都能直接 java -jar。 -->
+                                <copy file="${project.build.directory}/${project.build.finalName}.jar"
+                                      tofile="${dist.dir}/pdf-structure.jar" overwrite="true"/>
+                            </target>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+
+    <profiles>
+        <!--
+          把外置依赖复制到 dist/lib。部署包 = jar + lib/，两样一起拷。
+              mvn clean package -Plib          # CPU 版
+              mvn clean package -Plib -Pgpu    # GPU 版（onnxruntime_gpu）
+          不激活 lib 只产出瘦 jar，运行时缺 lib/ 会在启动阶段被 Application.ensureOnnxRuntime 拦住。
+        -->
+        <profile>
+            <id>lib</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-dependency-plugin</artifactId>
+                        <version>3.10.0</version>
+                        <executions>
+                            <execution>
+                                <id>copy-dependencies</id>
+                                <phase>package</phase>
+                                <goals><goal>copy-dependencies</goal></goals>
+                                <configuration>
+                                    <overWriteReleases>false</overWriteReleases>
+                                    <overWriteSnapshots>false</overWriteSnapshots>
+                                    <overWriteIfNewer>true</overWriteIfNewer>
+                                    <outputDirectory>${dist.dir}/lib</outputDirectory>
+                                    <includeGroupIds>${structure.external.lib.groupIds}</includeGroupIds>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+
+        <!--
+          GPU 版：把构件换成 onnxruntime_gpu（内含 CUDA 执行提供器原生库）。
+          只改构件、不改代码：引擎侧的 execution-provider=cuda 才会真正启用，见 README。
+          macOS 没有 CUDA 构建，别在这上面加 -Pgpu。
+        -->
+        <profile>
+            <id>gpu</id>
+            <properties>
+                <onnxruntime.artifactId>onnxruntime_gpu</onnxruntime.artifactId>
+            </properties>
+        </profile>
+    </profiles>
+</project>

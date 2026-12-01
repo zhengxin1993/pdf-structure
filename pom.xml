@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.1.1</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.bm</groupId>
+    <artifactId>pdf-structure</artifactId>
+    <version>0.0.1-SNAPSHOT</version>
+    <packaging>pom</packaging>
+    <name>pdf-structure</name>
+    <description>PDF 结构化输出服务：按页提取文本行与坐标，输出 Markdown / JSON</description>
+
+    <modules>
+        <module>app</module>
+    </modules>
+
+    <properties>
+        <java.version>21</java.version>
+        <kotlin.version>2.3.21</kotlin.version>
+        <!-- ONNX Runtime：推理引擎，jar 内自带全平台原生库，产物与平台无关 -->
+        <onnxruntime.version>1.31.0</onnxruntime.version>
+        <!--
+          模型资源在工程内的 assets/onnx/（326 MB，**不进仓库**：clone 后跑
+          tools/prepare-onnx-assets.sh 下载，见 .gitignore）。
+          onnx-models.zip 是打包时从 assets/onnx/ 现压出来的中间产物，同样不进版本库。
+          这里用 multiModuleProjectDirectory 而不是 project.basedir：后者在子模块里会被
+          解析成子模块自己的目录，路径就指飞了。
+          构建时可用 -Doffline.assets.dir=/abs/path 指向别处（离线机预先放好模型时有用）。
+        -->
+        <offline.assets.dir>${maven.multiModuleProjectDirectory}/assets</offline.assets.dir>
+        <!--
+          交付目录：可执行 jar + lib/（外置的 ONNX Runtime）。lib/ 里只有推理引擎，
+          换 CPU / GPU 版就是换那一个 jar。`mvn package -Plib` 时自动组装，不用手工拷。
+        -->
+        <dist.dir>${maven.multiModuleProjectDirectory}/dist</dist.dir>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.jetbrains.kotlin</groupId>
+            <artifactId>kotlin-stdlib</artifactId>
+        </dependency>
+    </dependencies>
+
+    <dependencyManagement>
+        <dependencies>
+            <!-- app/pom.xml 用 ${onnxruntime.artifactId} 在 CPU / GPU 两个构件间切换，这里两个都管版本 -->
+            <dependency>
+                <groupId>com.microsoft.onnxruntime</groupId>
+                <artifactId>onnxruntime</artifactId>
+                <version>${onnxruntime.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.microsoft.onnxruntime</groupId>
+                <artifactId>onnxruntime_gpu</artifactId>
+                <version>${onnxruntime.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.jetbrains.kotlin</groupId>
+                <artifactId>kotlin-maven-plugin</artifactId>
+                <version>${kotlin.version}</version>
+                <configuration>
+                    <args>
+                        <arg>-Xjsr305=strict</arg>
+                        <arg>-Xannotation-default-target=param-property</arg>
+                    </args>
+                    <compilerPlugins>
+                        <plugin>spring</plugin>
+                    </compilerPlugins>
+                </configuration>
+                <dependencies>
+                    <dependency>
+                        <groupId>org.jetbrains.kotlin</groupId>
+                        <artifactId>kotlin-maven-allopen</artifactId>
+                        <version>${kotlin.version}</version>
+                    </dependency>
+                </dependencies>
+                <executions>
+                    <execution>
+                        <id>compile</id>
+                        <phase>compile</phase>
+                        <goals>
+                            <goal>compile</goal>
+                        </goals>
+                        <configuration>
+                            <sourceDirs>
+                                <sourceDir>${project.basedir}/src/main/kotlin</sourceDir>
+                                <sourceDir>${project.basedir}/src/main/java</sourceDir>
+                            </sourceDirs>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>test-compile</id>
+                        <phase>test-compile</phase>
+                        <goals>
+                            <goal>test-compile</goal>
+                        </goals>
+                        <configuration>
+                            <sourceDirs>
+                                <sourceDir>${project.basedir}/src/test/kotlin</sourceDir>
+                                <sourceDir>${project.basedir}/src/test/java</sourceDir>
+                            </sourceDirs>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

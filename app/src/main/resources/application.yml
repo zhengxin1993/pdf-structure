@@ -1,0 +1,66 @@
+spring:
+  application:
+    name: pdf-structure
+  servlet:
+    multipart:
+      max-file-size: ${PDF_MAX_FILE_SIZE:100MB}
+      max-request-size: ${PDF_MAX_REQUEST_SIZE:120MB}
+
+server:
+  port: ${SERVER_PORT:8080}
+  error:
+    include-message: always
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
+
+# ============================================================================
+# PDF 结构化输出（纯 Java / ONNX Runtime，不依赖 Python）
+# ----------------------------------------------------------------------------
+# dpi            渲染分辨率。200 是精度与内存的平衡点；小字号病历可提到 300
+#                （耗时约 +30%，内存翻倍）。
+# max-lines-per-page  每页最多输出多少行，0 = 不截断。
+# text-source    auto：有文字层的电子文档用文字层（精确、免费），扫描件走 OCR；
+#                ocr：一律 OCR；layer：只用文字层（扫描件会是空页）。
+# ============================================================================
+structure:
+  max-lines-per-page: ${STRUCTURE_MAX_LINES_PER_PAGE:0}
+  dpi: ${STRUCTURE_DPI:200}
+  text-source: ${STRUCTURE_TEXT_SOURCE:auto}
+  # 结果缓存：内容摘要 + 参数相同直接返回（条数），调参验证时可用 DELETE /api/pdf/structure/cache 清空
+  cache-size: ${STRUCTURE_CACHE_SIZE:8}
+  # 启动后异步预热 ONNX 会话（提前加载 240 MB 权重，避免首个请求等待）
+  warmup: ${STRUCTURE_WARMUP:true}
+  table:
+    enabled: ${STRUCTURE_TABLE_ENABLED:true}
+    # TATR 表格检测阈值：低于它的 query 不算表格
+    threshold: ${STRUCTURE_TABLE_THRESHOLD:0.5}
+  ocr:
+    # 检测时输入长边上限：太小会丢小字，太大拖慢且占内存
+    det-limit: ${STRUCTURE_OCR_DET_LIMIT:1600}
+    # 识别结果的平均置信度低于该值的词直接丢弃
+    min-score: ${STRUCTURE_OCR_MIN_SCORE:0.3}
+    # v5-server：默认，笔画细节准（「手」不会认成「于」），单页约 4 s；
+    # v5：mobile 模型，单页约 1.8 s，但密集小字容易错一两个笔画
+    rec-model: ${STRUCTURE_OCR_REC_MODEL:v5-server}
+  models:
+    # 留空 = 用 jar 内置模型包（首次启动解压到 ~/.pdf-structure/models）；也可指向现成目录
+    dir: ${STRUCTURE_MODELS_DIR:}
+  ort:
+    # 推理引擎不在 jar 里，而是 dist/lib/（或 app/target/lib/）下的 onnxruntime jar，见 README。
+    # cpu （默认）：始终用 CPU 执行提供器；
+    # cuda / rocm ：要 GPU，**不可用时回退 CPU 并记警告，不影响启动**（看启动日志第一行）；
+    # auto        ：原生库里编进了哪个加速 provider 就用哪个 —— 换 lib/ 里的 jar 即换引擎。
+    execution-provider: ${STRUCTURE_ORT_EXECUTION_PROVIDER:cpu}
+    # 加速设备号，多卡时指定用哪张
+    gpu-device-id: ${STRUCTURE_ORT_GPU_DEVICE_ID:0}
+    # 只在这几种情况下要填：用自备的 ONNX Runtime 原生库替换 jar 里的（典型是 ROCm，
+    # 官方 Maven 构件不含 ROCm provider）。对应启动参数 -Donnxruntime.native.path，
+    # 必须在 OrtEnvironment 初始化前生效，所以引擎会在建环境之前把它写进系统属性。
+    native-library-path: ${STRUCTURE_ORT_NATIVE_LIBRARY_PATH:}

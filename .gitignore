@@ -1,0 +1,65 @@
+# ============================================================================
+# 仓库里只放代码。模型权重（326 MB）、构建产物、运行期数据都在外面：
+# 模型用 tools/prepare-onnx-assets.sh 按 sha256 下载，产物用 mvn package 生成。
+# ============================================================================
+
+# ---------- 构建产物 ----------
+target/
+build/
+out/
+*.class
+*.jar.original
+
+# 交付目录：pdf-structure.jar + lib/（外置的 ONNX Runtime），由 mvn package -Plib 生成
+/dist/
+
+# Kotlin 2.x 编译缓存
+.kotlin/
+
+# ---------- 模型 ----------
+# 模型权重不进仓库：326 MB 二进制，且与代码版本无关，放进来会让每次 clone 都拖着它。
+# clone 之后跑
+#   tools/prepare-onnx-assets.sh
+# 会按 sha256 逐个下载到 assets/onnx/，同时压出 assets/onnx-models.zip。
+# mvn package 发现模型缺失时也会停下来提示你去跑这个脚本。
+/assets/onnx/
+/assets/onnx-models.zip
+# 早期放在工程外的资源目录，已迁入 assets/；留着防止有人再拷回来
+/pdf-structure-assets/
+/models/
+
+# ---------- 运行期数据 ----------
+data/
+logs/
+tmp/
+*.log
+*.pid
+hs_err_pid*
+replay_pid*
+
+# ---------- IDE / 编辑器 ----------
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+*.swp
+*.swo
+*~
+
+# ---------- 操作系统 ----------
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+desktop.ini
+
+# ---------- 本地环境与配置 ----------
+# 部署时才填的值（端口、模型路径、GPU 设备号等）走环境变量，别写进仓库
+.env
+.env.local
+*.local
+application-local.yml

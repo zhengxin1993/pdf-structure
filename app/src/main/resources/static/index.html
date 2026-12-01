@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF 结构化输出</title>
+<style>
+  :root {
+    --bg: #f5f6f8;
+    --panel: #ffffff;
+    --border: #e2e6ec;
+    --text: #1f2329;
+    --muted: #6b7280;
+    --accent: #2563eb;
+    --accent-weak: #eff4ff;
+    --danger: #dc2626;
+    --danger-weak: #fef2f2;
+    --ok: #15803d;
+    --code-bg: #f8fafc;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 32px 24px 56px; }
+  header h1 { margin: 0 0 6px; font-size: 24px; font-weight: 650; letter-spacing: .2px; }
+  header p { margin: 0 0 24px; color: var(--muted); }
+  .grid { display: grid; grid-template-columns: 340px 1fr; gap: 20px; align-items: start; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .04);
+  }
+  .card h2 { margin: 0 0 16px; font-size: 15px; font-weight: 650; }
+  .drop {
+    border: 1.5px dashed #c7d2e5;
+    border-radius: 10px;
+    background: #fbfcff;
+    padding: 28px 16px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color .15s, background .15s;
+  }
+  .drop:hover, .drop.over { border-color: var(--accent); background: var(--accent-weak); }
+  .drop strong { display: block; font-size: 14px; font-weight: 600; }
+  .drop span { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; }
+  #file { display: none; }
+  .field { margin-top: 18px; }
+  .field > label { display: block; margin-bottom: 7px; font-size: 13px; color: var(--muted); }
+  .segment { display: flex; gap: 8px; }
+  .segment label {
+    flex: 1; text-align: center; padding: 8px 0; border: 1px solid var(--border);
+    border-radius: 8px; cursor: pointer; user-select: none; background: #fff;
+  }
+  .segment input { position: absolute; opacity: 0; pointer-events: none; }
+  .segment input:checked + span { color: var(--accent); font-weight: 600; }
+  .segment label:has(input:checked) { border-color: var(--accent); background: var(--accent-weak); }
+  input[type="number"] {
+    width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+    font: inherit; color: var(--text); background: #fff;
+  }
+  .checks { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 18px; }
+  .checks label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13px; }
+  .checks input { accent-color: var(--accent); }
+  button {
+    font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--border);
+    background: #fff; color: var(--text); padding: 7px 12px;
+  }
+  button:hover:not(:disabled) { border-color: #b9c3d1; }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  .primary {
+    width: 100%; margin-top: 22px; padding: 10px 14px; border: none;
+    background: var(--accent); color: #fff; font-weight: 600;
+  }
+  .primary:hover:not(:disabled) { background: #1d4ed8; }
+  .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; min-height: 28px; }
+  .chip {
+    background: var(--code-bg); border: 1px solid var(--border); border-radius: 999px;
+    padding: 3px 10px; font-size: 12px; color: var(--muted);
+  }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .toolbar .spacer { flex: 1; }
+  .status { font-size: 12px; color: var(--muted); }
+  .status.error { color: var(--danger); }
+  .status.ok { color: var(--ok); }
+  .view {
+    min-height: 420px; max-height: 68vh; overflow: auto;
+    border: 1px solid var(--border); border-radius: 10px; background: var(--code-bg);
+    padding: 16px 18px;
+  }
+  .view pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 12.5px; line-height: 1.65; }
+  .view h1 { font-size: 20px; margin: 8px 0 12px; }
+  .view h2 { font-size: 16px; margin: 22px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+  .view h3 { font-size: 14px; margin: 18px 0 8px; }
+  .view p { margin: 3px 0; }
+  .view blockquote { margin: 8px 0 16px; padding: 8px 12px; border-left: 3px solid #c7d2e5; color: var(--muted); background: #fff; }
+  .view .blank { height: 8px; }
+  .view table { border-collapse: collapse; width: 100%; background: #fff; margin: 10px 0 16px; }
+  .view th, .view td { border: 1px solid var(--border); padding: 6px 9px; text-align: left; vertical-align: top; font-size: 12.5px; }
+  .view th { background: #f1f5f9; font-weight: 600; }
+  .empty { color: #9aa3af; text-align: center; padding-top: 150px; }
+  .hint { margin-top: 14px; color: var(--muted); font-size: 12px; }
+  code { background: #eef1f5; border-radius: 4px; padding: 1px 5px; font-size: 12px; }
+  .engine { margin-top: 10px; display: inline-block; padding: 5px 11px; border-radius: 999px;
+    background: #eef1f5; color: var(--muted); font-size: 12px; }
+  .engine.on { background: #e6f7ed; color: #177245; }
+  .engine.off { background: #fdf0e8; color: #a8561a; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>PDF 结构化输出</h1>
+    <p>上传 PDF，按页提取版面/表格结构，输出 Markdown 或 JSON。扫描件自动 OCR。</p>
+    <div class="engine" id="engine">正在检测引擎状态…</div>
+  </header>
+
+  <div class="grid">
+    <section class="card">
+      <h2>上传与选项</h2>
+      <div class="drop" id="drop">
+        <strong id="dropTitle">点击选择 PDF，或拖放到这里</strong>
+        <span id="dropSub">支持文字型 PDF 与扫描件</span>
+      </div>
+      <input type="file" id="file" accept=".pdf,application/pdf">
+
+      <form id="form">
+        <div class="field">
+          <label>输出格式</label>
+          <div class="segment">
+            <label><input type="radio" name="format" value="json" checked><span>JSON</span></label>
+            <label><input type="radio" name="format" value="md"><span>Markdown</span></label>
+          </div>
+        </div>
+        <div class="field">
+          <label for="maxLines">每页最多行数（0 = 不截断）</label>
+          <input type="number" id="maxLines" min="0" step="1" value="0">
+        </div>
+        <div class="checks">
+          <label><input type="checkbox" id="includeBox" checked> 包含坐标框</label>
+          <label><input type="checkbox" id="pretty" checked> JSON 缩进</label>
+        </div>
+        <button class="primary" type="submit" id="submit">开始提取</button>
+      </form>
+      <p class="hint">也可以直接调用 <code>POST /api/pdf/structure</code>，详见 README。</p>
+    </section>
+
+    <section class="card">
+      <h2>提取结果</h2>
+      <div class="meta" id="meta"></div>
+      <div class="toolbar">
+        <span class="status" id="status"></span>
+        <span class="spacer"></span>
+        <button type="button" id="toggleView" disabled>查看原文</button>
+        <button type="button" id="copy" disabled>复制</button>
+        <button type="button" id="download" disabled>下载</button>
+      </div>
+      <div class="view" id="view"><div class="empty">结果会显示在这里</div></div>
+    </section>
+  </div>
+</div>
+
+<script>
+(function () {
+  const $ = function (id) { return document.getElementById(id); };
+  const drop = $('drop'), fileInput = $('file'), form = $('form');
+  const view = $('view'), statusEl = $('status'), metaEl = $('meta');
+  const btnSubmit = $('submit'), btnToggle = $('toggleView'), btnCopy = $('copy'), btnDownload = $('download');
+
+  let resultText = '';
+  let resultKind = 'json';
+  let showRaw = false;
+  let fileName = '';
+
+  function setStatus(msg, kind) {
+    statusEl.textContent = msg || '';
+    statusEl.className = 'status' + (kind ? ' ' + kind : '');
+  }
+
+  function setBusy(busy) {
+    btnSubmit.disabled = busy;
+    btnSubmit.textContent = busy ? '提取中…' : '开始提取';
+    ['toggleView', 'copy', 'download'].forEach(function (k) { $('' + k).disabled = busy || !resultText; });
+  }
+
+  function pickFile(file) {
+    if (!file) return;
+    fileInput.files = (function () {
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      return dt.files;
+    })();
+    $('dropTitle').textContent = file.name;
+    $('dropSub').textContent = (file.size / 1024 / 1024).toFixed(2) + ' MB · 点击可重新选择';
+    setStatus('');
+  }
+
+  drop.addEventListener('click', function () { fileInput.click(); });
+  fileInput.addEventListener('change', function () { pickFile(fileInput.files[0]); });
+  ['dragenter', 'dragover'].forEach(function (evt) {
+    drop.addEventListener(evt, function (e) { e.preventDefault(); drop.classList.add('over'); });
+  });
+  ['dragleave', 'drop'].forEach(function (evt) {
+    drop.addEventListener(evt, function (e) { e.preventDefault(); drop.classList.remove('over'); });
+  });
+  drop.addEventListener('drop', function (e) { pickFile(e.dataTransfer.files[0]); });
+
+  function escapeHtml(s) {
+    return s.replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function inline(raw) {
+    // 后端为避免正文被当成 Markdown 结构，会给行首标记加反斜杠；预览时还原成普通文本
+    return escapeHtml(raw.replace(/^\\(?=#|>|[-*+]|\d+\.)/, ''));
+  }
+
+  function renderMarkdown(md) {
+    const out = [];
+    const lines = md.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const raw = lines[i];
+      if (/^\|.*\|$/.test(raw.trim())) {
+        const block = [];
+        while (i < lines.length && /^\|.*\|$/.test(lines[i].trim())) {
+          block.push(lines[i].trim());
+          i++;
+        }
+        i--;
+        const rows = [];
+        let first = true;
+        block.forEach(function (r) {
+          if (/^\|[\s:\-|]+\|$/.test(r)) return;
+          const cells = r.slice(1, -1).split('|').map(function (s) {
+            return s.trim().replace(/\\\|/g, '|');
+          });
+          const tag = first ? 'th' : 'td';
+          rows.push('<tr>' + cells.map(function (c) {
+            return '<' + tag + '>' + inline(c) + '</' + tag + '>';
+          }).join('') + '</tr>');
+          first = false;
+        });
+        out.push('<table>' + rows.join('') + '</table>');
+        continue;
+      }
+      if (/^###\s/.test(raw)) out.push('<h3>' + inline(raw.replace(/^###\s+/, '')) + '</h3>');
+      else if (/^##\s/.test(raw)) out.push('<h2>' + inline(raw.replace(/^##\s+/, '')) + '</h2>');
+      else if (/^#\s/.test(raw)) out.push('<h1>' + inline(raw.replace(/^#\s+/, '')) + '</h1>');
+      else if (/^>\s?/.test(raw)) out.push('<blockquote>' + inline(raw.replace(/^>\s?/, '')) + '</blockquote>');
+      else if (raw.trim() === '') out.push('<div class="blank"></div>');
+      else out.push('<p>' + inline(raw) + '</p>');
+    }
+    return out.join('');
+  }
+
+  function paint() {
+    if (!resultText) { view.innerHTML = '<div class="empty">结果会显示在这里</div>'; return; }
+    if (resultKind === 'md' && !showRaw) view.innerHTML = renderMarkdown(resultText);
+    else view.innerHTML = '<pre>' + escapeHtml(resultText) + '</pre>';
+  }
+
+  function showMeta() {
+    metaEl.innerHTML = '';
+    const add = function (t) {
+      const el = document.createElement('span');
+      el.className = 'chip';
+      el.textContent = t;
+      metaEl.appendChild(el);
+    };
+    let info = null;
+    if (resultKind === 'json') {
+      try {
+        const d = JSON.parse(resultText);
+        info = { pages: d.pageCount, lines: d.lineCount, chars: d.charCount, cost: d.costMs };
+      } catch (e) { /* 展示原文即可 */ }
+    } else {
+      const m = resultText.match(/页数：(\d+)\s*·\s*文本行：(\d+)\s*·\s*字符数：(\d+)\s*·\s*耗时：(\d+)\s*ms/);
+      if (m) info = { pages: +m[1], lines: +m[2], chars: +m[3], cost: +m[4] };
+    }
+    if (info) {
+      add('页数 ' + info.pages);
+      add('文本行 ' + info.lines);
+      add('字符 ' + info.chars);
+      add('耗时 ' + info.cost + ' ms');
+    }
+    if (fileName) add(fileName);
+  }
+
+  function extractMessage(text) {
+    try {
+      const e = JSON.parse(text);
+      return e.message || e.error || text;
+    } catch (x) { return text || '请求失败'; }
+  }
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    const file = fileInput.files[0];
+    if (!file) { setStatus('请先选择 PDF 文件', 'error'); return; }
+
+    resultText = ''; fileName = file.name; showRaw = false;
+    paint(); showMeta(); setStatus('');
+    ['toggleView', 'copy', 'download'].forEach(function (k) { $('' + k).disabled = true; });
+
+    resultKind = document.querySelector('input[name=format]:checked').value;
+    const params = new URLSearchParams();
+    params.set('format', resultKind);
+    const maxLines = parseInt($('maxLines').value, 10);
+    if (maxLines > 0) params.set('maxLinesPerPage', String(maxLines));
+    if (resultKind === 'json') {
+      params.set('includeBox', String($('includeBox').checked));
+      params.set('pretty', String($('pretty').checked));
+    }
+
+    const data = new FormData();
+    data.append('file', file);
+    setBusy(true);
+    setStatus('正在提取，扫描件需要几秒…');
+
+    fetch('/api/pdf/structure?' + params.toString(), { method: 'POST', body: data })
+      .then(function (res) {
+        return res.text().then(function (text) {
+          if (!res.ok) throw new Error(extractMessage(text));
+          resultText = text;
+        });
+      })
+      .then(function () {
+        setStatus('提取完成', 'ok');
+        paint(); showMeta();
+        btnToggle.textContent = '查看原文';
+        btnToggle.style.display = resultKind === 'md' ? '' : 'none';
+        ['toggleView', 'copy', 'download'].forEach(function (k) { $('' + k).disabled = false; });
+      })
+      .catch(function (err) {
+        resultText = '';
+        setStatus('提取失败：' + err.message, 'error');
+      })
+      .then(function () { setBusy(false); });
+  });
+
+  btnToggle.addEventListener('click', function () {
+    showRaw = !showRaw;
+    btnToggle.textContent = showRaw ? '返回预览' : '查看原文';
+    paint();
+  });
+
+  btnCopy.addEventListener('click', function () {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(resultText).then(function () { setStatus('已复制到剪贴板', 'ok'); });
+    } else {
+      setStatus('当前浏览器不支持自动复制，请使用「下载」', 'error');
+    }
+  });
+
+  btnDownload.addEventListener('click', function () {
+    const ext = resultKind === 'md' ? 'md' : 'json';
+    const type = resultKind === 'md' ? 'text/markdown;charset=utf-8' : 'application/json;charset=utf-8';
+    const blob = new Blob([resultText], { type: type });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const base = fileName.replace(/\.[^.]+$/, '') || 'document';
+    a.href = url;
+    a.download = base + '.' + ext;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  });
+
+  function loadEngineStatus() {
+    fetch('/api/pdf/structure/status').then(function (r) { return r.json(); })
+      .then(function (s) {
+        const el = $('engine');
+        if (s.ready) {
+          el.className = 'engine on';
+          el.textContent = 'ONNX 引擎就绪 · 表格 TATR + 文字 PP-OCR · ' +
+            (s.dpi | 0) + ' dpi · 缓存 ' + s.cachedDocuments + ' 份';
+        } else {
+          el.className = 'engine';
+          el.textContent = '模型预热中…';
+          setTimeout(loadEngineStatus, 3000);
+        }
+      })
+      .catch(function () { $('engine').textContent = '引擎状态不可用'; });
+  }
+  loadEngineStatus();
+})();
+</script>
+</body>
+</html>
