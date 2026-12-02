@@ -1,5 +1,8 @@
 # pdf-structure
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Rust 实现](https://img.shields.io/badge/姊妹项目-pdf--structure--rs-000000?logo=rust)](https://github.com/harrywang29/pdf-structure-rs)
+
 只做一件事的工程：**把 PDF 结构化输出成 Markdown 或 JSON**。
 
 整条链路是**纯 Java / Kotlin**，推理跑在 ONNX Runtime 上，没有 Python、没有子进程、没有外部服务：
@@ -8,6 +11,10 @@
 PDF ──PDFBox 渲染──> 位图 ─┬─ TATR 检测表格 ── TATR 还原行列 ──┐
                           └─ 文字层（电子文档）或 PP-OCR（扫描件）─┴─ 按坐标装订 ── Markdown
 ```
+
+> 同一套架构有 Rust 实现：[harrywang29/pdf-structure-rs](https://github.com/harrywang29/pdf-structure-rs)
+> （PDFium 渲染 + 同样的 TATR / PP-OCR 模型，单文件 CLI）。要嵌入命令行工具链、或不想带 JVM，
+> 用那个；要在 JVM 里当库、或当 HTTP 服务用，用这个。
 
 - **一个 jar + 一个 lib 目录**：`java -jar pdf-structure.jar` 就起服务，运行端只装 JDK 21，不装 Python、不建 venv、不联网。
 - **模型打进 jar**：TATR + PP-OCR 共 295 MB 内置在 jar 里，首次启动解压到 `~/.pdf-structure/models`，之后复用。
@@ -37,6 +44,7 @@ Table Transformer（TATR）是 DETR 系检测模型，一次前向出结果，�
 pdf-structure/                      一个仓库、一条命令构建
 ├── pom.xml                         父 POM（Java 21 / Kotlin 2.3.21 / Spring Boot 4.1.1 / ONNX Runtime 1.31）
 ├── .gitattributes                  换行规范化（不做 LFS：仓库里只有代码）
+├── LICENSE                         MIT
 ├── assets/
 │   └── onnx/                       模型存放位置，326 MB —— **不进仓库**，clone 后下载
 │       ├── tatr/detection|structure/  TATR 表格检测 / 行列结构
@@ -348,3 +356,28 @@ mvn package -Plib -DskipTests     # 出交付包：dist/pdf-structure.jar + dist
 
 用例里有两条是端到端的：生成一份 PDF，走「渲染 -> 文字层取词 -> 排版」，
 用 `text-source=layer` + `table.enabled=false` 确保不碰 ONNX 模型（模型包 295 MB，单元测试不该依赖它）。
+
+## 姊妹项目：Rust 实现
+
+**[harrywang29/pdf-structure-rs](https://github.com/harrywang29/pdf-structure-rs)** —— 同一套架构的 Rust 版，
+思路一致，取舍不同：
+
+| | 本仓库（Java / Kotlin） | pdf-structure-rs |
+|---|---|---|
+| 形态 | Spring Boot 服务，`java -jar` 起 HTTP 接口 | 单文件 CLI（`extract` / `info` / `models`），也可作 Agent Skill 安装 |
+| 渲染 | PDFBox | PDFium |
+| 推理 | DJL + ONNX Runtime，引擎外置到 `lib/` 可换 GPU 版 | `ort` crate，模型按需下载并逐个校验 |
+| 模型 | 打进 jar，首次启动解压到 `~/.pdf-structure/models` | 首次使用拉到 `~/.cache/pdf-structure/models` |
+| 运行端依赖 | JDK 21 | 无（静态链接，附安装脚本） |
+
+模型、预处理和装订规则是同一套：TATR 出几何框、PP-OCR 出文字框、按坐标装订，
+所以同一份 PDF 两边输出的表格结构一致。要嵌进命令行流水线、或不想在运行端装 JVM，用 Rust 版更合适；
+要在 JVM 项目里当服务或库调用，用这里。
+
+## 许可证
+
+[MIT](LICENSE) © 2026 Harry Wang。
+
+模型权重不随本仓库分发，由 `tools/prepare-onnx-assets.sh` 从上游下载，各自遵循上游许可：
+Table Transformer（Microsoft，MIT）、PP-OCR 与识别字典（PaddleOCR，Apache-2.0）、
+ONNX 导出件（GMFT、CnOCR 等，见脚本里每个文件的来源）。商用前请自行核对上游条款。
