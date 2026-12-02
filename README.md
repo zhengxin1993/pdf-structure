@@ -1,7 +1,7 @@
 # pdf-structure
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Rust 实现](https://img.shields.io/badge/姊妹项目-pdf--structure--rs-000000?logo=rust)](https://github.com/harrywang29/pdf-structure-rs)
+[![Rust 实现](https://img.shields.io/badge/RUST项目-pdf--structure--rs-000000?logo=rust)](https://github.com/harrywang29/pdf-structure-rs)
 
 只做一件事的工程：**把 PDF 结构化输出成 Markdown 或 JSON**。
 
@@ -376,7 +376,7 @@ mvn package -Plib -DskipTests     # 出交付包：dist/pdf-structure.jar + dist
 
 ## 许可证
 
-[MIT](LICENSE) © 2026 Harry Wang。
+[MIT](LICENSE) © 2026 bm。
 
 模型权重不随本仓库分发，由 `tools/prepare-onnx-assets.sh` 从上游下载，各自遵循上游许可：
 Table Transformer（Microsoft，MIT）、PP-OCR 与识别字典（PaddleOCR，Apache-2.0）、
